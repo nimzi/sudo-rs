@@ -54,7 +54,7 @@ impl SystemTime {
     }
 
     #[inline]
-    fn checked_add(self, rhs: Duration) -> Option<SystemTime> {
+    pub(super) fn checked_add(self, rhs: Duration) -> Option<SystemTime> {
         let rhs_secs = rhs.as_secs().try_into().ok()?;
         let rhs_nsecs = rhs.subsec_nanos().into();
 

@@ -275,6 +275,51 @@ impl SessionRecordFile {
         })
     }
 
+    /// Record that `auth_user` has authenticated for a grant that lasts for `duration`.
+    /// This replaces an earlier grant, so the new one can also end sooner.
+    pub fn create_grant(&mut self, auth_user: &AuthUser, duration: Duration) -> io::Result<()> {
+        let scope = RecordScope::for_grant()?;
+        let deadline = SystemTime::now()?
+            .checked_add(duration)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "grant is too long"))?;
+
+        let lock = FileLock::exclusive(&self.file, false)?;
+        self.seek_to_first_record()?;
+        while let Some(record) = self.next_record()? {
+            if record.matches(&scope, auth_user) {
+                self.file.seek(io::SeekFrom::Current(-MOD_OFFSET))?;
+                deadline.encode(&mut self.file)?;
+                write_bool(true, &mut self.file)?;
+                return lock.unlock();
+            }
+        }
+
+        self.file.seek(io::SeekFrom::End(0))?;
+        self.write_record(&SessionRecord::init(scope, auth_user.uid, true, deadline))?;
+        lock.unlock()
+    }
+
+    /// Is there a grant for `auth_user` that has not ended yet? A grant with more than `limit`
+    /// left is not honored, so lowering the limit also affects grants that already exist.
+    ///
+    /// Unlike [`Self::touch`], this never extends the lifetime of the record.
+    pub fn has_grant(&mut self, auth_user: &AuthUser, limit: Duration) -> io::Result<bool> {
+        let scope = RecordScope::for_grant()?;
+
+        let lock = FileLock::exclusive(&self.file, false)?;
+        self.seek_to_first_record()?;
+        let mut found = false;
+        while let Some(record) = self.next_record()? {
+            if record.enabled && record.matches(&scope, auth_user) {
+                found = record.ends_within(SystemTime::now()?, limit);
+                break;
+            }
+        }
+        lock.unlock()?;
+
+        Ok(found)
+    }
+
     /// Completely resets the entire file and removes all records.
     pub fn reset(&mut self) -> io::Result<()> {
         self.init(0)
@@ -344,7 +389,12 @@ pub enum RecordScope {
         session_pid: ProcessId,
         init_time: ProcessCreateTime,
     },
+    /// Valid for every process of the user (`sudo --grant`). There is no process to tie this
+    /// record to, so it is tied to the current boot: the clock restarts after a reboot.
+    Grant { boot_id: BootId },
 }
+
+type BootId = [u8; 16];
 
 impl RecordScope {
     fn encode(&self, target: &mut impl Write) -> std::io::Result<()> {
@@ -372,6 +422,10 @@ impl RecordScope {
                 let b = session_pid.inner().to_le_bytes();
                 target.write_all(&b)?;
                 init_time.encode(target)?;
+            }
+            RecordScope::Grant { boot_id } => {
+                target.write_all(&[3u8])?;
+                target.write_all(boot_id)?;
             }
         }
 
@@ -409,6 +463,11 @@ impl RecordScope {
                     session_pid: ProcessId::new(session_pid),
                     init_time,
                 })
+            }
+            3 => {
+                let mut boot_id = BootId::default();
+                from.read_exact(&mut boot_id)?;
+                Ok(RecordScope::Grant { boot_id })
             }
             x => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -458,6 +517,31 @@ impl RecordScope {
     }
 }
 
+impl RecordScope {
+    /// The scope for a grant. This fails if the current boot cannot be identified, in which
+    /// case grants must not be used.
+    pub fn for_grant() -> io::Result<RecordScope> {
+        if cfg!(target_os = "linux") {
+            let text = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+            let boot_id = parse_boot_id(&text)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid boot id"))?;
+
+            Ok(RecordScope::Grant { boot_id })
+        } else {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+}
+
+fn parse_boot_id(text: &str) -> Option<BootId> {
+    let digits = text.trim().replace('-', "");
+    if digits.len() != 32 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    Some(u128::from_str_radix(&digits, 16).ok()?.to_be_bytes())
+}
+
 fn write_bool(b: bool, target: &mut impl Write) -> io::Result<()> {
     let s: BoolStorage = if b { 0xFF } else { 0x00 };
     let bytes = s.to_le_bytes();
@@ -475,7 +559,7 @@ pub struct SessionRecord {
     auth_user: UserId,
     /// The timestamp at which the time was created. This must always be a time
     /// originating from a monotonic clock that continues counting during system
-    /// sleep.
+    /// sleep. For [`RecordScope::Grant`], this is the time at which the grant ends.
     timestamp: SystemTime,
     /// Disabled records act as if they do not exist, but their storage can
     /// be re-used when recreating for the same scope and auth user
@@ -584,6 +668,14 @@ impl SessionRecord {
     /// early timestamp may not be later than the later timestamp.
     pub fn written_between(&self, early_time: SystemTime, later_time: SystemTime) -> bool {
         early_time <= later_time && self.timestamp >= early_time && self.timestamp <= later_time
+    }
+
+    /// Returns true if the time in this record is after `now`, but not by more than `limit`.
+    fn ends_within(&self, now: SystemTime, limit: Duration) -> bool {
+        now < self.timestamp
+            && now
+                .checked_add(limit)
+                .is_some_and(|latest| self.timestamp <= latest)
     }
 }
 
@@ -789,5 +881,90 @@ mod tests {
         // after all this the data should be just an empty header
         let data = data_from_tempfile(c).unwrap();
         assert_eq!(&data, &[0xD0, 0x50, 0x02, 0x00]);
+    }
+
+    #[test]
+    fn grant_boundaries() {
+        let at = |secs| SystemTime::new(secs, 0);
+        let scope = RecordScope::Grant { boot_id: [7; 16] };
+        let record = SessionRecord::init(scope, TEST_USER_ID, true, at(100));
+        let limit = Duration::from_secs(60);
+
+        assert!(!record.ends_within(at(39), limit)); // more time left than allowed
+        assert!(record.ends_within(at(40), limit));
+        assert!(record.ends_within(at(99), limit));
+        assert!(!record.ends_within(at(100), limit)); // over
+        assert!(!record.ends_within(at(101), limit));
+        assert!(!record.ends_within(at(99), Duration::ZERO)); // disabled
+        assert!(!record.ends_within(at(99), Duration::MAX)); // overflow is not a grant
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn grant_lifecycle() {
+        let minute = Duration::from_secs(60);
+        let user = auth_user_from_uid(1000);
+        let mut file =
+            SessionRecordFile::new(TEST_USER_ID, tempfile().unwrap(), 15 * minute).unwrap();
+
+        assert!(!file.has_grant(&user, minute).unwrap());
+        file.create_grant(&user, minute).unwrap();
+        assert!(file.has_grant(&user, minute).unwrap());
+
+        // only for the user that authenticated, and only up to the current limit
+        assert!(!file.has_grant(&auth_user_from_uid(0), minute).unwrap());
+        assert!(!file.has_grant(&user, minute / 2).unwrap());
+
+        // using a grant does not extend it
+        let before = SessionRecord::as_bytes(&first_record(&mut file)).unwrap();
+        assert!(file.has_grant(&user, minute).unwrap());
+        assert_eq!(before, first_record(&mut file).as_bytes().unwrap());
+
+        // `sudo -k` ends it, a new grant re-uses the record, and `sudo -K` removes it
+        file.disable(RecordScope::for_grant().unwrap()).unwrap();
+        assert!(!file.has_grant(&user, minute).unwrap());
+        file.create_grant(&user, minute).unwrap();
+        assert!(file.has_grant(&user, minute).unwrap());
+        file.reset().unwrap();
+        assert!(!file.has_grant(&user, minute).unwrap());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn grant_from_another_boot_is_ignored() {
+        let minute = Duration::from_secs(60);
+        let user = auth_user_from_uid(1000);
+        let mut file =
+            SessionRecordFile::new(TEST_USER_ID, tempfile().unwrap(), 15 * minute).unwrap();
+
+        let deadline = SystemTime::now().unwrap() + minute;
+        let other_boot = RecordScope::Grant { boot_id: [0; 16] };
+        file.write_record(&SessionRecord::init(other_boot, user.uid, true, deadline))
+            .unwrap();
+
+        assert_eq!(first_record(&mut file).scope, other_boot);
+        assert!(!file.has_grant(&user, 2 * minute).unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn first_record(file: &mut SessionRecordFile) -> SessionRecord {
+        file.seek_to_first_record().unwrap();
+        file.next_record().unwrap().unwrap()
+    }
+
+    #[test]
+    fn boot_id_parsing() {
+        let id = parse_boot_id("00112233-4455-6677-8899-aabbccddeeff\n").unwrap();
+        assert_eq!(id[0], 0x00);
+        assert_eq!(id[1], 0x11);
+        assert_eq!(id[15], 0xff);
+        for bad in [
+            "",
+            "0011",
+            "+0112233-4455-6677-8899-aabbccddeeff",
+            "zz112233-4455-6677-8899-aabbccddeeff",
+        ] {
+            assert!(parse_boot_id(bad).is_none());
+        }
     }
 }

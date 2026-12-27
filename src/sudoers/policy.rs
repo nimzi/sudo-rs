@@ -31,11 +31,16 @@ pub struct Authentication {
     pub credential: AuthenticatingUser,
     pub allowed_attempts: u16,
     pub prior_validity: Duration,
+    /// The longest `sudo --grant` that is honored; zero means grants are disabled
+    pub grant_limit: Duration,
     pub pwfeedback: bool,
     pub password_timeout: Option<Duration>,
     pub noninteractive_auth: bool,
     pub scope: AuthenticationScope,
 }
+
+/// Upper bound on the duration of a grant, no matter what `grant_timeout` says.
+pub const MAX_GRANT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl super::Settings {
     pub(super) fn to_auth(&self, tag: &Tag) -> Authentication {
@@ -43,6 +48,7 @@ impl super::Settings {
             must_authenticate: tag.needs_passwd(),
             allowed_attempts: self.passwd_tries().try_into().unwrap(),
             prior_validity: Duration::from_secs(self.timestamp_timeout()),
+            grant_limit: Duration::from_secs(self.grant_timeout()).min(MAX_GRANT),
             pwfeedback: self.pwfeedback(),
             password_timeout: match self.passwd_timeout() {
                 0 => None,
@@ -232,6 +238,7 @@ mod test {
                 must_authenticate: true,
                 allowed_attempts: 3,
                 prior_validity: Duration::from_secs(15 * 60),
+                grant_limit: Duration::ZERO,
                 credential: AuthenticatingUser::InvokingUser,
                 pwfeedback: true,
                 noninteractive_auth: false,
@@ -251,6 +258,7 @@ mod test {
                 must_authenticate: false,
                 allowed_attempts: 3,
                 prior_validity: Duration::from_secs(15 * 60),
+                grant_limit: Duration::ZERO,
                 credential: AuthenticatingUser::InvokingUser,
                 pwfeedback: true,
                 noninteractive_auth: false,
@@ -259,6 +267,27 @@ mod test {
             },
         );
         assert_eq!(restrictions, restrictions2);
+    }
+
+    #[test]
+    fn grant_limit_test() {
+        let limit = |minutes: Option<&str>| {
+            let mut settings = crate::defaults::Settings::default();
+            if let Some(minutes) = minutes {
+                let Some(crate::defaults::SettingKind::Integer(parse)) =
+                    crate::defaults::set("grant_timeout")
+                else {
+                    panic!()
+                };
+                parse(minutes).unwrap()(&mut settings);
+            }
+            settings.to_auth(&Tag::default()).grant_limit
+        };
+
+        assert_eq!(limit(None), Duration::ZERO);
+        assert_eq!(limit(Some("0")), Duration::ZERO);
+        assert_eq!(limit(Some("30")), Duration::from_secs(30 * 60));
+        assert_eq!(limit(Some("99999999999")), MAX_GRANT);
     }
 
     #[test]

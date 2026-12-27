@@ -443,6 +443,49 @@ fn validate() {
 }
 
 #[test]
+fn grant() {
+    for (arg, seconds) in [("90s", 90), ("15m", 15 * 60), ("2h", 2 * 60 * 60)] {
+        let Ok(SudoAction::Grant(options)) = SudoAction::try_parse_from(["sudo", "--grant", arg])
+        else {
+            panic!("{arg} should be accepted")
+        };
+        assert_eq!(options.duration.as_secs(), seconds);
+    }
+
+    assert!(SudoAction::try_parse_from(["sudo", "--grant=15m", "-S"]).is_ok());
+}
+
+#[test]
+fn grant_invalid() {
+    for arg in [
+        "",
+        "m",
+        "15",
+        "0m",
+        "-5m",
+        "+5m",
+        "1.5h",
+        "15 m",
+        "15M",
+        "1h30m",
+        "5é",
+        "99999999999999999999s",
+        "9999999999999999999h",
+    ] {
+        assert!(
+            SudoAction::try_parse_from(["sudo", "--grant", arg]).is_err(),
+            "{arg} should be rejected"
+        );
+    }
+
+    for extra in ["-n", "-k", "-v", "-l", "-s", "-i", "ls"] {
+        assert!(SudoAction::try_parse_from(["sudo", "--grant=15m", extra]).is_err());
+    }
+    assert!(SudoAction::try_parse_from(["sudo", "--grant"]).is_err());
+    assert!(SudoAction::try_parse_from(["sudoedit", "--grant=15m"]).is_err());
+}
+
+#[test]
 fn version() {
     let cmd = SudoAction::try_parse_from(["sudo", "-V"]).unwrap();
     assert!(cmd.is_version());

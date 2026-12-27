@@ -4,6 +4,7 @@ pub fn usage_msg() -> &'static str {
 usage: sudo -h | -K | -k | -V
 usage: sudo [-ABbknS] [-p prompt] [-D directory] [-g group] [-u user] [-i | -s] [command [arg ...]]
 usage: sudo -v [-ABknS] [-p prompt] [-g group] [-u user]
+usage: sudo --grant duration [-ABS] [-p prompt]
 usage: sudo -l [-ABknS] [-p prompt] [-U user] [-g group] [-u user] [command [arg ...]]
 usage: sudo -e [-ABknS] [-p prompt] [-D directory] [-g group] [-u user] file ..."
     )
@@ -34,6 +35,7 @@ fn help_msg() -> &'static str {
   -u, --user=user               run command (or edit file) as specified user name or ID
   -V, --version                 display version information and exit
   -v, --validate                update user's timestamp without running a command
+      --grant=duration          authenticate once for all sessions, for a limited time (e.g. 15m)
       --preserve-env=list       preserve specific environment variables
   --                            stop processing command line arguments")
 }

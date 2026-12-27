@@ -14,7 +14,9 @@ use cli::SudoAction;
 use std::{path::PathBuf, time::Duration};
 
 mod cli;
-pub(crate) use cli::{SudoEditOptions, SudoListOptions, SudoRunOptions, SudoValidateOptions};
+pub(crate) use cli::{
+    SudoEditOptions, SudoGrantOptions, SudoListOptions, SudoRunOptions, SudoValidateOptions,
+};
 mod edit;
 
 pub(crate) mod diagnostic;
@@ -105,8 +107,13 @@ fn sudo_process() -> Result<(), Error> {
                         record_file.disable(scope)?;
                     }
                 }
+                // a user that asks to be prompted again should not be surprised by a grant
+                if let Ok(scope) = RecordScope::for_grant() {
+                    SessionRecordFile::open_for_user(&user, Duration::default())?.disable(scope)?;
+                }
                 Ok(())
             }
+            SudoAction::Grant(options) => pipeline::run_grant(options),
             SudoAction::Validate(options) => pipeline::run_validate(options),
             SudoAction::Run(options) => {
                 #[cfg(feature = "dev")]

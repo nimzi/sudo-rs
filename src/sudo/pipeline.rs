@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::time::Duration;
 
-use super::cli::{SudoRunOptions, SudoValidateOptions};
+use super::cli::{SudoGrantOptions, SudoRunOptions, SudoValidateOptions};
 use super::diagnostic;
 use crate::common::resolve::{AuthUser, CurrentUser};
 use crate::common::{Context, Error};
@@ -144,11 +144,79 @@ pub fn run_validate(cmd_opts: SudoValidateOptions) -> Result<(), Error> {
     Ok(())
 }
 
+/// Let the user run commands without a password in all sessions, for a limited time.
+pub fn run_grant(cmd_opts: SudoGrantOptions) -> Result<(), Error> {
+    let mut policy = read_sudoers()?;
+
+    let duration = cmd_opts.duration;
+    let context = Context::from_grant_opts(cmd_opts)?;
+
+    let Authorization::Allowed(mut auth, ()) =
+        policy.check_validate_permission(&*context.current_user, &context.hostname)
+    else {
+        return Err(Error::Authorization(context.current_user.name.to_string()));
+    };
+
+    let limit = auth.grant_limit;
+    if limit.is_zero() {
+        return Err(Error::Configuration(
+            xlat!("grants are not enabled; see 'grant_timeout' in the sudoers manual").into(),
+        ));
+    }
+    if duration > limit {
+        return Err(Error::Configuration(xlat!(
+            "a grant can last at most {seconds} seconds",
+            seconds = limit.as_secs()
+        )));
+    }
+
+    // Always ask for a password: otherwise any process could use an existing grant, a NOPASSWD
+    // rule or a recent authentication to keep itself authenticated forever.
+    auth.must_authenticate = true;
+    let auth_user = resolve_auth_user(&context, &auth.credential)?;
+    auth_and_update_record_file(&context, auth)?;
+
+    SessionRecordFile::open_for_user(&context.current_user, Duration::ZERO)
+        .and_then(|mut records| records.create_grant(&auth_user, duration))
+        .map_err(|e| Error::Io(None, e))?;
+
+    auth_info!(
+        "{} : GRANT={}s",
+        &context.current_user.name,
+        duration.as_secs()
+    );
+    println_ignore_io_error!(
+        "{}",
+        xlat!(
+            "No password is needed in any of your sessions for {seconds} seconds. Use 'sudo -K' to end this sooner.",
+            seconds = duration.as_secs()
+        )
+    );
+
+    Ok(())
+}
+
+fn resolve_auth_user(
+    context: &Context,
+    credential: &AuthenticatingUser,
+) -> Result<AuthUser, Error> {
+    Ok(match credential {
+        AuthenticatingUser::InvokingUser => {
+            AuthUser::from_current_user(context.current_user.clone())
+        }
+        AuthenticatingUser::Root => AuthUser::resolve_root_for_rootpw()?,
+        AuthenticatingUser::TargetUser => {
+            AuthUser::from_user_for_targetpw(context.target_user.clone())
+        }
+    })
+}
+
 fn auth_and_update_record_file(
     context: &Context,
     Authentication {
         must_authenticate,
         prior_validity,
+        grant_limit,
         allowed_attempts,
         password_timeout,
         ref credential,
@@ -157,15 +225,7 @@ fn auth_and_update_record_file(
         scope,
     }: Authentication,
 ) -> Result<PamContext, Error> {
-    let auth_user = match credential {
-        AuthenticatingUser::InvokingUser => {
-            AuthUser::from_current_user(context.current_user.clone())
-        }
-        AuthenticatingUser::Root => AuthUser::resolve_root_for_rootpw()?,
-        AuthenticatingUser::TargetUser => {
-            AuthUser::from_user_for_targetpw(context.target_user.clone())
-        }
-    };
+    let auth_user = resolve_auth_user(context, credential)?;
 
     // To prevent two sudo-rs instances asking for a password at the same time,
     // we try to obtain a file lock on the TTY in certain cases.
@@ -186,6 +246,7 @@ fn auth_and_update_record_file(
         &context.current_user,
         &auth_user,
         prior_validity,
+        grant_limit,
     );
 
     let mut pam_context = init_pam(InitPamArgs {
@@ -237,8 +298,11 @@ fn determine_auth_status(
     current_user: &CurrentUser,
     auth_user: &AuthUser,
     prior_validity: Duration,
+    grant_limit: Duration,
 ) -> AuthStatus {
-    if !must_policy_authenticate {
+    if !must_policy_authenticate
+        || (use_session_records && has_grant(current_user, auth_user, grant_limit))
+    {
         AuthStatus::new(false, None)
     } else if let (true, Some(record_for)) = (use_session_records, record_for) {
         match SessionRecordFile::open_for_user(current_user, prior_validity) {
@@ -264,6 +328,17 @@ fn determine_auth_status(
     } else {
         AuthStatus::new(true, None)
     }
+}
+
+/// Did the user use `sudo --grant`, and is that still valid? Any error means "no".
+fn has_grant(current_user: &CurrentUser, auth_user: &AuthUser, limit: Duration) -> bool {
+    !limit.is_zero()
+        && SessionRecordFile::open_for_user(current_user, Duration::ZERO)
+            .and_then(|mut records| records.has_grant(auth_user, limit))
+            .unwrap_or_else(|e| {
+                auth_warn!("Could not check for a grant: {e}");
+                false
+            })
 }
 
 struct AuthStatus {

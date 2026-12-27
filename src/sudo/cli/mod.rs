@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::str;
-use std::{borrow::Cow, ffi::OsString, mem};
+use std::{borrow::Cow, ffi::OsString, mem, time::Duration};
 
 use crate::common::{DisplayOsStr, SudoPath, SudoString};
 use crate::log::user_warn;
@@ -15,6 +15,7 @@ mod tests;
 
 pub enum SudoAction {
     Edit(SudoEditOptions),
+    Grant(SudoGrantOptions),
     Help(SudoHelpOptions),
     List(SudoListOptions),
     RemoveTimestamp(SudoRemoveTimestampOptions),
@@ -168,6 +169,71 @@ impl TryFrom<SudoOptions> for SudoValidateOptions {
             group,
             user,
         })
+    }
+}
+
+// sudo --grant duration [-ABS] [-p prompt]
+pub struct SudoGrantOptions {
+    pub duration: Duration,
+    // -A
+    pub askpass: bool,
+    // -B
+    pub bell: bool,
+    // -S
+    pub stdin: bool,
+    // -p
+    pub prompt: Option<String>,
+}
+
+impl TryFrom<SudoOptions> for SudoGrantOptions {
+    type Error = String;
+
+    fn try_from(mut opts: SudoOptions) -> Result<Self, Self::Error> {
+        // see `SudoOptions::validate`
+        let duration = mem::take(&mut opts.grant).expect("--grant should be present");
+
+        let askpass = mem::take(&mut opts.askpass);
+        let bell = mem::take(&mut opts.bell);
+        let stdin = mem::take(&mut opts.stdin);
+        let prompt = mem::take(&mut opts.prompt);
+
+        if bell && stdin {
+            return Err(xlat!(
+                "{context} cannot be used together with {option}",
+                context = "--bell",
+                option = "--stdin"
+            ));
+        }
+
+        reject_all("--grant", opts)?;
+
+        Ok(Self {
+            duration,
+            askpass,
+            bell,
+            stdin,
+            prompt,
+        })
+    }
+}
+
+/// Parse a whole number followed by a unit: `90s`, `15m` or `1h`. The unit is mandatory, since
+/// people disagree about what a bare number means.
+fn parse_duration(input: &str) -> Option<Duration> {
+    let (number, unit) = input.split_at_checked(input.len().checked_sub(1)?)?;
+    let scale = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        _ => return None,
+    };
+    if !number.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+
+    match number.parse::<u64>().ok()?.checked_mul(scale)? {
+        0 => None,
+        seconds => Some(Duration::from_secs(seconds)),
     }
 }
 
@@ -463,6 +529,8 @@ struct SudoOptions {
     /* actions */
     // -e
     edit: bool,
+    // --grant
+    grant: Option<Duration>,
     // -h
     help: bool,
     // -l
@@ -511,6 +579,7 @@ impl SudoArg {
     const TAKES_ARGUMENT_SHORT: &'static [char] = &['D', 'g', 'h', 'p', 'R', 'U', 'u'];
     const TAKES_ARGUMENT: &'static [&'static str] = &[
         "chdir",
+        "grant",
         "group",
         "host",
         "chroot",
@@ -615,6 +684,8 @@ impl SudoOptions {
             SudoAction::Version(self.try_into()?)
         } else if self.remove_timestamp {
             SudoAction::RemoveTimestamp(self.try_into()?)
+        } else if self.grant.is_some() {
+            SudoAction::Grant(self.try_into()?)
         } else if self.validate {
             SudoAction::Validate(self.try_into()?)
         } else if self.list.is_some() {
@@ -728,6 +799,14 @@ impl SudoOptions {
                                     .ok()
                                     .map(|value| (var.to_string(), value))
                             }));
+                    }
+                    "--grant" => {
+                        options.grant = Some(parse_duration(&value).ok_or_else(|| {
+                            xlat!(
+                                "invalid duration '{duration}', expected something like 90s, 15m or 1h",
+                                duration = value
+                            )
+                        })?);
                     }
                     "-g" | "--group" => {
                         options.group = Some(SudoString::from_cli_string(value));
@@ -861,6 +940,7 @@ fn reject_all(context: &str, mut opts: SudoOptions) -> Result<(), String> {
         background,
         chdir,
         edit,
+        grant,
         group,
         help,
         list,

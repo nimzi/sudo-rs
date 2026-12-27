@@ -3,7 +3,9 @@ use std::ffi::OsString;
 
 use crate::common::{Error, HARDENED_ENUM_VALUE_0, HARDENED_ENUM_VALUE_1, HARDENED_ENUM_VALUE_2};
 use crate::exec::RunOptions;
-use crate::sudo::{SudoEditOptions, SudoListOptions, SudoRunOptions, SudoValidateOptions};
+use crate::sudo::{
+    SudoEditOptions, SudoGrantOptions, SudoListOptions, SudoRunOptions, SudoValidateOptions,
+};
 use crate::sudoers::Sudoers;
 use crate::sudoers::{DirChange, Restrictions};
 use crate::system::{Group, Hostname, User, audit::sudo_call};
@@ -202,6 +204,20 @@ impl Context {
             prompt,
             non_interactive: sudo_options.non_interactive,
             files_to_edit: vec![],
+        })
+    }
+
+    pub fn from_grant_opts(sudo_options: SudoGrantOptions) -> Result<Context, Error> {
+        Self::from_validate_opts(SudoValidateOptions {
+            askpass: sudo_options.askpass,
+            bell: sudo_options.bell,
+            // existing credentials are not good enough to create a grant
+            reset_timestamp: true,
+            non_interactive: false,
+            stdin: sudo_options.stdin,
+            prompt: sudo_options.prompt,
+            group: None,
+            user: None,
         })
     }
 
