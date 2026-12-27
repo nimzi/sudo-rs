@@ -27,7 +27,7 @@ Ubuntu 26.04 virtual machine (Linux 7.0, Rust 1.101).
 
 | Test | What it is for | Result |
 |---|---|---|
-| [Unit tests](#unit-tests) | The logic, including exact time limits and invalid input | 188 of 188 passed (7 are new) |
+| [Unit tests](#unit-tests) | The logic, including exact time limits and invalid input | 189 of 189 passed (8 are new) |
 | [End to end](#end-to-end) | The installed program with real passwords, users and clock changes | 24 of 24 passed |
 | [Several terminals](#several-terminals) | One grant covers all terminals of a user, and so does ending it | 19 of 19 passed |
 | [Separate records](#separate-records) | A build with its own records folder doesn't interfere with the installed sudo-rs | 17 of 17 passed |
@@ -47,6 +47,7 @@ These tests were designed together with the feature. They are not an independent
 | `grant_lifecycle` | Create, use, end and create again; only for the right user; using a grant doesn't change its record |
 | `grant_from_another_boot_is_ignored` | A record with a different boot ID is refused |
 | `boot_id_parsing` | A malformed boot ID is rejected |
+| `program_name_in_messages` | Messages use the name the program was started with, unless it contains unusual characters |
 
 ### End to end
 

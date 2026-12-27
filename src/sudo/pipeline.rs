@@ -188,8 +188,9 @@ pub fn run_grant(cmd_opts: SudoGrantOptions) -> Result<(), Error> {
     println_ignore_io_error!(
         "{}",
         xlat!(
-            "No password is needed in any of your sessions for {seconds} seconds. Use 'sudo -K' to end this sooner.",
-            seconds = duration.as_secs()
+            "No password is needed in any of your sessions for {seconds} seconds. Use '{program} -K' to end this sooner.",
+            seconds = duration.as_secs(),
+            program = super::cli::program_name(std::env::args_os().next())
         )
     );
 

@@ -543,3 +543,22 @@ fn run_login() {
 fn run_shell() {
     assert!(SudoAction::try_parse_from(["sudo", "-s"]).unwrap().is_run());
 }
+
+#[test]
+fn program_name_in_messages() {
+    use super::program_name;
+
+    let name = |path: &str| program_name(Some(path.into()));
+    assert_eq!(name("sudo"), "sudo");
+    assert_eq!(name("sudo-grant"), "sudo-grant");
+    assert_eq!(name("/usr/local/bin/sudo-grant"), "sudo-grant");
+
+    // the user controls this name, so don't repeat anything unusual
+    assert_eq!(program_name(None), "sudo");
+    assert_eq!(name(""), "sudo");
+    assert_eq!(name("/"), "sudo");
+    assert_eq!(name("-K"), "sudo");
+    assert_eq!(name("sudo\x1b[2J"), "sudo");
+    assert_eq!(name("sudo -K' or 'rm"), "sudo");
+    assert_eq!(name(&"a".repeat(33)), "sudo");
+}

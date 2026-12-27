@@ -25,6 +25,23 @@ pub enum SudoAction {
     Version(SudoVersionOptions),
 }
 
+/// The name this program was started with, for use in messages. The user controls it, so anything
+/// other than a plain file name is replaced by "sudo".
+pub(super) fn program_name(command_path: Option<OsString>) -> String {
+    command_path
+        .as_deref()
+        .and_then(|path| std::path::Path::new(path).file_name()?.to_str())
+        .filter(|name| {
+            name.len() <= 32
+                && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+        .unwrap_or("sudo")
+        .to_string()
+}
+
 pub(super) fn is_sudoedit(command_path: Option<OsString>) -> bool {
     std::path::Path::new(&command_path.unwrap_or_default())
         .file_name()
