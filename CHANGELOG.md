@@ -5,6 +5,9 @@
 ### Added
 - `sudo --grant` and the `grant_timeout` setting: authenticate once for all
   sessions, for a limited time (see `docs/timed-grant.md`)
+- The directory for session records (default `/var/run/sudo-rs/ts`) is now
+  configurable at build time by setting the `SUDO_RS_TIMESTAMP_PATH` environment
+  variable
 
 ## [0.2.16] - 2026-12-07
 

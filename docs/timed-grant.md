@@ -103,10 +103,6 @@ To always ask for certain commands:
 Defaults!/usr/bin/passwd  grant_timeout=0
 ```
 
-Other versions of sudo don't know this setting. If one is installed next to this fork, put the
-setting in `/etc/sudoers-rs`; sudo-rs uses that file instead of `/etc/sudoers` if it exists. A
-packaged sudo-rs also reads it, however.
-
 | Command | Effect |
 |---|---|
 | `sudo --grant 15m` | Start, or replace the current grant |
@@ -114,6 +110,26 @@ packaged sudo-rs also reads it, however.
 | `sudo -k command` | Ask for the password this time, and keep the grant |
 
 Creating a grant is logged as `alice : GRANT=900s`. Commands are logged as usual.
+
+## Next to another sudo-rs
+
+If the system already has sudo-rs, this fork can be installed as a separate command, for example
+`sudo-grant`. Give it its own locations when building:
+
+```sh
+SUDO_RS_SUDOERS_PATH=/etc/sudo-grant SUDO_RS_TIMESTAMP_PATH=/run/sudo-grant/ts cargo build --release
+```
+
+| Variable | Default | Why change it |
+|---|---|---|
+| `SUDO_RS_SUDOERS_PATH` | `/etc` | Other versions don't know `grant_timeout` |
+| `SUDO_RS_TIMESTAMP_PATH` | `/var/run/sudo-rs/ts` | Other versions discard grant records, which ends the grant |
+
+The compiler puts these paths in the program. The variables do nothing when the program runs:
+otherwise a user could choose which records a root program trusts. The records folder must be on a
+file system where only root can write, preferably one that is cleared at boot, such as `/run`.
+
+A grant then applies to the separate command only, not to `sudo`.
 
 ## What it does not protect against
 
@@ -144,6 +160,7 @@ Creating a grant is logged as `alice : GRANT=900s`. Commands are logged as usual
 | `src/sudo/cli/` | The `--grant` option |
 | `src/defaults/mod.rs`, `src/sudoers/policy.rs` | The `grant_timeout` setting |
 | `src/sudo/mod.rs` | `sudo -k` ends a grant |
+| `src/system/timestamp.rs` | `SUDO_RS_TIMESTAMP_PATH`, the location of the records |
 
 A version of sudo-rs without this feature that finds a grant record in the file treats it as
 invalid and discards it, so it asks for a password.

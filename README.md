@@ -30,6 +30,7 @@ Ubuntu 26.04 virtual machine (Linux 7.0, Rust 1.101).
 | [Unit tests](#unit-tests) | The logic, including exact time limits and invalid input | 188 of 188 passed (7 are new) |
 | [End to end](#end-to-end) | The installed program with real passwords, users and clock changes | 24 of 24 passed |
 | [Several terminals](#several-terminals) | One grant covers all terminals of a user, and so does ending it | 19 of 19 passed |
+| [Separate records](#separate-records) | A build with its own records folder doesn't interfere with the installed sudo-rs | 17 of 17 passed |
 | [Reboot](#reboot) | A saved grant can't be used after a reboot | Passed (by hand) |
 | [Build checks](#build-checks) | Formatting, lints, the oldest supported Rust, optional features | Passed |
 
@@ -92,6 +93,28 @@ user open at the same time. Does sudo ask for a password?
 | After a new 6 second grant in A | No | No | No | No |
 | After it ended | Asks | Asks | Asks | Asks |
 
+### Separate records
+
+This fork can be installed next to a packaged sudo-rs under another name. Give it its own records
+folder when you build it, with `SUDO_RS_TIMESTAMP_PATH` (see [the documentation](docs/timed-grant.md#next-to-another-sudo-rs)).
+[`util/test-timed-grant-separate.sh`](util/test-timed-grant-separate.sh) compares both ways, together with
+the sudo-rs 0.2.13 that Ubuntu installs as `sudo`.
+
+| Situation | Same folder (default) | Separate folder |
+|---|---|---|
+| A grant, then the system's `sudo` with a password | **The grant is lost** | The grant still works |
+| A grant, then `sudo -K` of the system's `sudo` | (not tested) | The grant still works |
+| The system's `sudo` during a grant | (not tested) | Asks for a password |
+| A password for one, then the other in the same session | (not tested) | Asks for a password, both ways |
+
+The path is fixed when building. Setting the variable for a *running* program must not do anything:
+
+| `SUDO_RS_TIMESTAMP_PATH` at run time | Result |
+|---|---|
+| An empty folder, during a grant | Ignored: the grant works |
+| A folder with a copy of a valid grant, after `-K` | Ignored: asks for a password |
+| (The same copy, put in the right folder) | No password, so the copy was good |
+
 ### Reboot
 
 The clock used for grants restarts at boot, so an old record could look valid again. We tried to
@@ -124,7 +147,7 @@ exploit that, as root, with a copy of the record of a 10 hour grant:
 
 ### Running the tests
 
-The last two change the system: they add users and a setuid program, and the first of them sets the
+The scripts change the system: they add users and setuid programs, and `test-timed-grant.sh` sets the
 clock. They clean up afterwards and refuse to run outside a virtual machine. Use one you can throw away.
 
 ```sh
@@ -133,6 +156,10 @@ cargo test
 SUDO_RS_SUDOERS_PATH=/etc/sudo-rs-grant-test cargo build --release --target-dir target/grant-test
 sudo util/test-timed-grant.sh target/grant-test/release/sudo
 sudo util/test-timed-grant-terminals.py target/grant-test/release/sudo
+
+SUDO_RS_SUDOERS_PATH=/etc/sudo-rs-grant-test SUDO_RS_TIMESTAMP_PATH=/run/sudo-rs-grant-test/ts \
+  cargo build --release --target-dir target/grant-separate
+sudo util/test-timed-grant-separate.sh target/grant-test/release/sudo target/grant-separate/release/sudo
 ```
 
 ## Installing sudo-rs

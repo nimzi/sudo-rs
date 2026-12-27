@@ -33,7 +33,12 @@ pub struct SessionRecordFile {
 }
 
 impl SessionRecordFile {
-    const BASE_PATH: &'static str = "/var/run/sudo-rs/ts";
+    // this is evaluated by the compiler; the environment of a running sudo has no influence on it
+    const BASE_PATH: &'static str = if let Some(path) = option_env!("SUDO_RS_TIMESTAMP_PATH") {
+        path
+    } else {
+        "/var/run/sudo-rs/ts"
+    };
 
     pub fn open_for_user(user: &CurrentUser, timeout: Duration) -> io::Result<Self> {
         let uid = user.uid;
