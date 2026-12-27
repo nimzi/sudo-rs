@@ -131,6 +131,82 @@ file system where only root can write, preferably one that is cleared at boot, s
 
 A grant then applies to the separate command only, not to `sudo`.
 
+## Installing it as `sudo-grant`
+
+This installs the fork next to your normal `sudo`, which stays as it is. It works on Linux only and
+needs Rust 1.85 or newer. Run these commands as the user who will use it.
+
+**1. Install the build tools.** On Ubuntu or Debian (install Rust separately if you don't have it):
+
+```sh
+sudo apt install git build-essential libpam0g-dev
+```
+
+**2. Build it**
+
+```sh
+git clone -b timed-grant https://github.com/nimzi/sudo-rs.git
+cd sudo-rs
+SUDO_RS_SUDOERS_PATH=/etc/sudo-grant SUDO_RS_TIMESTAMP_PATH=/run/sudo-grant/ts \
+  cargo build --release --locked --target-dir target/sudo-grant
+```
+
+**3. Create its rules file.** Only `sudo-grant` reads it. `60` is the longest grant, in minutes.
+
+```sh
+sudo install -d -o root -g root -m 755 /etc/sudo-grant
+sudo tee /etc/sudo-grant/sudoers >/dev/null <<EOF
+Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Defaults:$USER grant_timeout=60
+$USER ALL=(ALL:ALL) ALL
+EOF
+sudo chmod 440 /etc/sudo-grant/sudoers
+```
+
+**4. Install the program**
+
+```sh
+sudo install -o root -g "$(id -gn)" -m 4750 target/sudo-grant/release/sudo /usr/local/bin/sudo-grant
+```
+
+Mode `4750` lets only your own group start it. Check that nobody else is in that group:
+`getent group "$(id -gn)"`.
+
+**5. Check it**
+
+```sh
+sudo-grant -n true       # refused: "interactive authentication is required"
+sudo-grant --grant 1m    # asks for your password
+sudo-grant -n whoami     # in another terminal: root
+sudo-grant -K            # ends the grant
+```
+
+If your normal `sudo` has a `NOPASSWD` rule, programs can still become root without a grant. Remove
+that rule once `sudo-grant` works.
+
+### Telling your agent
+
+Put this in your coding agent's standing instructions:
+
+> When you need root, use `sudo-grant -n <command>`, never `sudo`. If it says that authentication is
+> required, tell me what you need root for, ask me to run `sudo-grant --grant 15m`, and wait. Never ask
+> for my password.
+
+This is a habit, not a lock: during a grant, any program running as you can use it.
+
+### Updating
+
+Your system doesn't update this program. Watch the
+[sudo-rs security advisories](https://github.com/trifectatechfoundation/sudo-rs/security/advisories).
+When this branch has the fix, pull it and repeat steps 2 (without the `git clone`) and 4.
+
+### Removing it
+
+```sh
+sudo rm -r /usr/local/bin/sudo-grant /etc/sudo-grant
+sudo rm -rf /run/sudo-grant
+```
+
 ## What it does not protect against
 
 - **During a grant, every process running as that user can become root**, including malware. It can
