@@ -150,24 +150,8 @@ invalid and discards it, so it asks for a password.
 
 ## Testing
 
-Tested on 2026-12-27 in an Ubuntu 26.04 virtual machine.
-
-- **Unit tests:** `cargo test`
-- **End to end:** `util/test-timed-grant.sh` installs a setuid build under another name, with its
-  own configuration and temporary users. It covers policy, use from other sessions, expiry during
-  constant use, ending early, and **setting the system clock back and forward by a day**. It changes
-  the clock, so it refuses to run outside a virtual machine.
-
-  ```sh
-  SUDO_RS_SUDOERS_PATH=/etc/sudo-rs-grant-test cargo build --release --target-dir target/grant-test
-  sudo util/test-timed-grant.sh target/grant-test/release/sudo
-  ```
-
-- **Reboot, by hand:** we started a 10-hour grant and saved a copy of the record file. Putting the
-  copy back after `sudo -K` made the grant work again, so the copy was good. Putting it back after a
-  reboot did not, although its end time was still hours away on the new clock.
-
-Not tested: sleep and resume, FreeBSD, and the project's own Docker-based compliance tests.
+See [Testing `sudo --grant`](../README.md#testing-sudo---grant) in the README for the tests, their
+results, what was not tested, and how to run them.
 
 ## Status
 

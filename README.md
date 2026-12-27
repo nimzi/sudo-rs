@@ -2,7 +2,7 @@
 
 > **This branch is an unofficial fork** that adds `sudo --grant 15m`: enter your password once, and
 > sudo doesn't ask again in any session for a limited time. It is experimental and not reviewed by the
-> sudo-rs team. See [what it does and why](docs/timed-grant.md). For the real thing, go to
+> sudo-rs team. See [what it does and why](docs/timed-grant.md) and [how it was tested](#testing-sudo---grant). For the real thing, go to
 > [trifectatechfoundation/sudo-rs](https://github.com/trifectatechfoundation/sudo-rs).
 
 A safety oriented and memory safe implementation of sudo and su written in Rust.
@@ -19,6 +19,121 @@ Suspected vulnerabilities can be reported on our [security page](https://github.
 Sudo-rs has been audited twice: an audit of version 0.2.0 was performed in August 2023, and a second audit of version 0.2.8 in August 2025. The audit reports can be found [here](docs/audit).
 
 Sudo-rs currently is targeted for FreeBSD and Linux-based operating systems only.
+
+## Testing `sudo --grant`
+
+This section covers only the feature that this fork adds. All results are from 2026-12-27, in an
+Ubuntu 26.04 virtual machine (Linux 7.0, Rust 1.101).
+
+| Test | What it is for | Result |
+|---|---|---|
+| [Unit tests](#unit-tests) | The logic, including exact time limits and invalid input | 188 of 188 passed (7 are new) |
+| [End to end](#end-to-end) | The installed program with real passwords, users and clock changes | 24 of 24 passed |
+| [Several terminals](#several-terminals) | One grant covers all terminals of a user, and so does ending it | 19 of 19 passed |
+| [Reboot](#reboot) | A saved grant can't be used after a reboot | Passed (by hand) |
+| [Build checks](#build-checks) | Formatting, lints, the oldest supported Rust, optional features | Passed |
+
+These tests were designed together with the feature. They are not an independent review.
+
+### Unit tests
+
+| New test | What it checks |
+|---|---|
+| `grant` | `90s`, `15m` and `2h` are understood |
+| `grant_invalid` | 13 malformed durations are rejected (`15`, `0m`, `-5m`, `1.5h`, numbers that are too large, ...), and so are combinations with `-n`, `-k`, `-v`, `-l`, `-s`, `-i`, a command, or `sudoedit` |
+| `grant_limit_test` | Grants are off by default, and never last longer than 24 hours |
+| `grant_boundaries` | A grant is valid until just before its end and not at it, and is refused if more time is left than allowed |
+| `grant_lifecycle` | Create, use, end and create again; only for the right user; using a grant doesn't change its record |
+| `grant_from_another_boot_is_ignored` | A record with a different boot ID is refused |
+| `boot_id_parsing` | A malformed boot ID is rejected |
+
+### End to end
+
+[`util/test-timed-grant.sh`](util/test-timed-grant.sh) installs a setuid build under another name, with
+its own `sudoers` file and temporary users. Every command runs in a new session.
+
+| Area | Situation | Expected, and seen |
+|---|---|---|
+| Policy | No grant | Asks for a password |
+| | `grant_timeout` is not set | Grant refused |
+| | Longer than `grant_timeout` | Grant refused |
+| | Wrong password | Grant refused |
+| | After all of these | No grant was left behind |
+| Use | Right password | Grant starts |
+| | Another session of the same user | No password |
+| | In a pseudo-terminal | No password |
+| | Another user | Asks for a password |
+| | `sudo -k command` | Asks for a password |
+| | Starting a new grant during a grant, with a wrong password | Refused |
+| | After that failed attempt | The first grant still works |
+| Ending early | `sudo -k` | Asks for a password |
+| | `sudo -K` | Asks for a password |
+| | `grant_timeout` is removed from `sudoers` | Asks for a password |
+| | `grant_timeout` is lowered below the time left | Asks for a password |
+| | A command that is excluded in `sudoers` | Asks for a password |
+| | Other commands, with that exclusion | No password |
+| `NOPASSWD` rule | Running a command | No password |
+| | Starting a grant with a wrong password | Refused |
+| Expiry | sudo is used constantly during the grant | Still ends on time |
+| Clock | Set back by a day, during the grant | Still valid |
+| | Set back by a day, after the grant's time has passed | Ended, not extended |
+| | Set forward by a day | Still valid |
+
+### Several terminals
+
+[`util/test-timed-grant-terminals.py`](util/test-timed-grant-terminals.py) keeps several terminals of one
+user open at the same time. Does sudo ask for a password?
+
+| | A | B, already open | SSH, already open | C, opened after the first grant |
+|---|---|---|---|---|
+| Before a grant | Asks | Asks | Asks | (not open yet) |
+| After `sudo --grant` in A | No | No | No | No |
+| After `sudo -K` in **B** | Asks | Asks | Asks | Asks |
+| After a new 6 second grant in A | No | No | No | No |
+| After it ended | Asks | Asks | Asks | Asks |
+
+### Reboot
+
+The clock used for grants restarts at boot, so an old record could look valid again. We tried to
+exploit that, as root, with a copy of the record of a 10 hour grant:
+
+| Step | Result |
+|---|---|
+| Start the grant, copy its record file, then run `sudo -K` | Asks for a password |
+| Put the copy back, **same boot** | No password, so the copy is good |
+| Reboot, put the copy back 13 seconds after startup | **Asks for a password** |
+| Start a new grant after the reboot | No password |
+
+### Build checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | Clean |
+| `cargo clippy --all-targets -- -D warnings` | Clean |
+| `cargo +1.85 check`, the oldest supported version | Builds, with one warning in code that this fork didn't change |
+| Features `apparmor`, `gettext`, `pam-login` | Each one builds |
+
+### Not tested
+
+- Suspending and resuming the computer during a grant
+- Real use over a longer time, or on a physical computer
+- FreeBSD, where `--grant` should report an error
+- `rootpw` and `targetpw` combined with a grant
+- The project's Docker-based compliance and end-to-end tests
+- Review by an independent security expert
+
+### Running the tests
+
+The last two change the system: they add users and a setuid program, and the first of them sets the
+clock. They clean up afterwards and refuse to run outside a virtual machine. Use one you can throw away.
+
+```sh
+cargo test
+
+SUDO_RS_SUDOERS_PATH=/etc/sudo-rs-grant-test cargo build --release --target-dir target/grant-test
+sudo util/test-timed-grant.sh target/grant-test/release/sudo
+sudo util/test-timed-grant-terminals.py target/grant-test/release/sudo
+```
 
 ## Installing sudo-rs
 
