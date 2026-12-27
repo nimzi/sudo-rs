@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (fork)
+
+### Added
+- `sudo --grant` and the `grant_timeout` setting: authenticate once for all
+  sessions, for a limited time (see `docs/timed-grant.md`)
+
 ## [0.2.16] - 2026-12-07
 
 ### Added

@@ -1,5 +1,10 @@
 # sudo-rs
 
+> **This branch is an unofficial fork** that adds `sudo --grant 15m`: enter your password once, and
+> sudo doesn't ask again in any session for a limited time. It is experimental and not reviewed by the
+> sudo-rs team. See [what it does and why](docs/timed-grant.md). For the real thing, go to
+> [trifectatechfoundation/sudo-rs](https://github.com/trifectatechfoundation/sudo-rs).
+
 A safety oriented and memory safe implementation of sudo and su written in Rust.
 
 ## Status of this project

@@ -11,6 +11,7 @@ title: SUDO(8) sudo-rs 0.2.16 | sudo-rs
 `sudo` `-h` | `-K` | `-k` | `-V`\
 `sudo` \[`-u` *user*\] \[`-g` *group*\] \[`-D` *directory*\] \[`-BbknS`\] \[`-i` | `-s`\] \[`VAR=value`\] \[<*command*>\]\
 `sudo` `-v` \[`-BknS`\] \[`-u` *user*\]  \[`-g` *group*\]\
+`sudo` `--grant` *duration* \[`-BS`\]\
 `sudo` `-l` \[`-BknS`\] \[`-U` *user*\] \[`-u` *user*\]  \[`-g` *group*\] \[command \[arg ...\]\]\
 `sudo` `-e` \[`-BknS`\] \[`-u` *user*\] \[`-g` *group*\] file ...\
 `sudoedit` \[`-BknS`\] \[`-u` *user*\] \[`-g` *group*\] file ...
@@ -70,6 +71,15 @@ are introduced.
     *.profile*, *.bash_profile* or *.login* will be read by the shell. If a
     *command* is specified, it is passed to the shell using the `-c` option.
 
+`--grant`=*duration*
+:   Authenticate once for all sessions of the invoking user. Until *duration*
+    has passed, no password is required for commands that the policy allows. The
+    duration is a whole number followed by `s`, `m` or `h`, for example `15m`.
+    A password is always required to use this option, and using sudo does not
+    extend the duration. A grant also ends at a reboot, or when `-k` (without a
+    *command*) or `-K` is used. This has to be enabled in the policy, see
+    *grant_timeout* in sudoers(5). Linux only.
+
 `-K`, `--remove-timestamp`
 :   Removes every cached session record for the user, regardless of where the
     command is executed. The next time sudo-rs is run, authentication will take
@@ -78,7 +88,7 @@ are introduced.
 
 `-k`, `--reset-timestamp`
 :   When used without a command, invalidates the user's session record for
-    the current session. The next time sudo-rs is run, authentication will take
+    the current session, and any `--grant`. The next time sudo-rs is run, authentication will take
     place if the policy requires it.
 
     When used in conjunction with a *command* or an option that may require a

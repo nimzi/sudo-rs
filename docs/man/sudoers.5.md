@@ -432,6 +432,10 @@ sudo's behavior can be modified by Default_Entry lines, as explained earlier.  A
 
 ## Integers that can be used in a boolean context:
 
+* grant_timeout
+
+  The longest duration, in minutes, that a user can request with **sudo --grant**, which allows running commands without a password from all sessions for a limited time.  The timeout may include a fractional component, for example 2.5.  The limit also applies to grants that already exist: a grant with more time left than this is ignored.  Values above 1440 (24 hours) are treated as 1440.  The default is 0, which disables this feature.
+
 * passwd_timeout
 
   Number of minutes before the sudo password prompt times out, or 0 for no timeout.  The timeout may include a fractional component if minute granularity is insufficient, for example 2.5.  The default is 0.
